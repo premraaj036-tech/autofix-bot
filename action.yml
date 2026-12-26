@@ -1,14 +1,17 @@
 name: "autofix-bot"
-description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, and comments the results on the PR."
+description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, asks Claude to fix what's left, and pushes the result back to the PR."
 branding:
   icon: "tool"
   color: "purple"
 inputs:
   github-token:
-    description: "Token used to read the PR and post comments. Usually just the built-in GITHUB_TOKEN."
+    description: "Token used to read the PR, push fixes, and post comments. Usually just the built-in GITHUB_TOKEN."
     required: true
   pr-number:
     description: "Pull request number to scan. Defaults to the PR that triggered this run."
+    required: false
+  anthropic-api-key:
+    description: "Anthropic API key. When set, files the linter couldn't fully auto-fix are sent to Claude for a deeper fix. Optional — without it, such files are just flagged as needing manual review."
     required: false
 runs:
   using: "docker"
@@ -16,3 +19,4 @@ runs:
   env:
     GITHUB_TOKEN: ${{ inputs.github-token }}
     PR_NUMBER: ${{ inputs.pr-number }}
+    ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
