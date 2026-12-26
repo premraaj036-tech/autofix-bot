@@ -1,0 +1,20 @@
+# Example of how another repo would use this bot. Copy this file into that repo's own
+# .github/workflows/ folder (adjusting the `uses:` line to point at this repo, e.g.
+# premraaj036-tech/autofix-bot@main), and it will comment on every pull request.
+name: autofix-bot
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  scan-and-fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: premraaj036-tech/autofix-bot@main
+        with:
+          github-token: ${{ github.token }}
+          pr-number: ${{ github.event.pull_request.number }}

@@ -1,0 +1,18 @@
+name: "autofix-bot"
+description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, and comments the results on the PR."
+branding:
+  icon: "tool"
+  color: "purple"
+inputs:
+  github-token:
+    description: "Token used to read the PR and post comments. Usually just ${{ github.token }}."
+    required: true
+  pr-number:
+    description: "Pull request number to scan. Defaults to the PR that triggered this run."
+    required: false
+runs:
+  using: "docker"
+  image: "Dockerfile"
+  env:
+    GITHUB_TOKEN: ${{ inputs.github-token }}
+    PR_NUMBER: ${{ inputs.pr-number }}

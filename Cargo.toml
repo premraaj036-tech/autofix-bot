@@ -1,0 +1,21 @@
+[package]
+name = "autofix-bot"
+version = "0.1.0"
+edition = "2021"
+description = "A GitHub Action bot that scans a pull request, runs the right linter for each language it finds, auto-fixes what it can, asks Claude to fix the rest, and reports back on the PR."
+
+[[bin]]
+name = "autofix-bot"
+path = "src/main.rs"
+
+[dependencies]
+octocrab = "0.41"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+which = "6"
