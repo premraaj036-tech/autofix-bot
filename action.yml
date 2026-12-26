@@ -5,7 +5,7 @@ branding:
   color: "purple"
 inputs:
   github-token:
-    description: "Token used to read the PR and post comments. Usually just ${{ github.token }}."
+    description: "Token used to read the PR and post comments. Usually just the built-in GITHUB_TOKEN."
     required: true
   pr-number:
     description: "Pull request number to scan. Defaults to the PR that triggered this run."
