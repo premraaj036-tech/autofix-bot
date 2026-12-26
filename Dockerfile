@@ -6,6 +6,8 @@ FROM rust:1-slim-bookworm AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
+# The slim Rust image doesn't ship clippy by default — install it explicitly so the final image
+# (which copies this toolchain) can actually run `cargo clippy` on Rust files it's asked to check.
 RUN rustup component add clippy
 WORKDIR /build
 COPY Cargo.toml Cargo.lock* ./

@@ -22,3 +22,4 @@ jobs:
           github-token: ${{ github.token }}
           pr-number: ${{ github.event.pull_request.number }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          test-command: "cargo test"

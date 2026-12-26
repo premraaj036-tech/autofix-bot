@@ -29,6 +29,13 @@ struct Args {
     #[arg(long, env = "ANTHROPIC_API_KEY")]
     anthropic_api_key: Option<String>,
 
+    /// Shell command that runs this project's own test suite (e.g. "cargo test", "npm test",
+    /// "pytest"). When set, it's run after applying fixes but before pushing them: if it fails,
+    /// every fix from this run is reverted instead of pushed. When not set, fixes are pushed
+    /// without this safety net.
+    #[arg(long, env = "TEST_COMMAND")]
+    test_command: Option<String>,
+
     /// Where the repo is checked out locally (the Action always checks it out before running us).
     #[arg(long, default_value = ".")]
     workdir: PathBuf,
@@ -44,6 +51,8 @@ enum FixStatus {
     ClaudeFixed,
     /// Still has issues: no fixer available, and no Claude key configured (or Claude failed).
     NeedsReview,
+    /// A fix was made, but the project's own tests failed afterward, so it was reverted.
+    RevertedTestsFailed,
 }
 
 /// What we found (and, if possible, fixed) in one file.
@@ -52,6 +61,9 @@ struct FileResult {
     language: &'static str,
     status: FixStatus,
     issues_summary: String,
+    /// Did this run actually change the file's content? (Used to know which results to flip to
+    /// `RevertedTestsFailed` if the post-fix test run fails.)
+    modified: bool,
 }
 
 #[tokio::main]
@@ -165,6 +177,9 @@ async fn main() -> Result<()> {
             FixStatus::NeedsReview => {
                 format!("{original_issue_count} issue(s) found, needs manual review")
             }
+            FixStatus::RevertedTestsFailed => {
+                unreachable!("only assigned after the post-fix test run, below")
+            }
         };
 
         results.push(FileResult {
@@ -172,16 +187,76 @@ async fn main() -> Result<()> {
             language: linter.name,
             status,
             issues_summary,
+            modified,
         });
     }
 
     if any_modified {
-        if let Err(e) = commit_and_push(&args.workdir, args.pr_number) {
-            warn!("could not push fixes back to the PR branch: {e:#}");
+        let tests_ok = match &args.test_command {
+            None => true, // no safety net configured — push as-is, same as before Phase 5
+            Some(cmd) => match run_tests(&args.workdir, cmd) {
+                Ok(passed) => passed,
+                Err(e) => {
+                    warn!(
+                        "could not run the test command `{cmd}` ({e:#}) — pushing fixes without \
+                         the safety-net check"
+                    );
+                    true
+                }
+            },
+        };
+
+        if tests_ok {
+            if let Err(e) = commit_and_push(&args.workdir, args.pr_number) {
+                warn!("could not push fixes back to the PR branch: {e:#}");
+            }
+        } else {
+            warn!(
+                "`{}` failed after applying fixes — reverting every change from this run",
+                args.test_command.as_deref().unwrap_or("")
+            );
+            if let Err(e) = revert_working_tree(&args.workdir) {
+                warn!("could not revert the fixes after the test command failed: {e:#}");
+            }
+            for r in results.iter_mut() {
+                if r.modified {
+                    r.status = FixStatus::RevertedTestsFailed;
+                    r.issues_summary = format!(
+                        "fix reverted — broke `{}`",
+                        args.test_command.as_deref().unwrap_or("the test command")
+                    );
+                }
+            }
         }
     }
 
     post_summary_comment(&octo, owner, repo, args.pr_number, &results).await?;
+    Ok(())
+}
+
+/// Runs the project's own test command. `Ok(true)` means it passed, `Ok(false)` means it ran and
+/// failed, `Err` means we couldn't even run it (bad command, missing shell, etc.).
+fn run_tests(workdir: &Path, test_command: &str) -> Result<bool> {
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(test_command)
+        .current_dir(workdir)
+        .status()
+        .with_context(|| format!("running the test command `{test_command}`"))?;
+    Ok(status.success())
+}
+
+/// Throws away every uncommitted change in the working tree — used when the post-fix test run
+/// fails, so a bad fix never gets committed or pushed.
+fn revert_working_tree(workdir: &Path) -> Result<()> {
+    let status = Command::new("git")
+        .current_dir(workdir)
+        .args(["checkout", "--", "."])
+        .status()
+        .context("running git checkout -- .")?;
+    if !status.success() {
+        anyhow::bail!("git checkout -- . exited with {status}");
+    }
     Ok(())
 }
 
@@ -340,6 +415,7 @@ async fn post_summary_comment(
                 FixStatus::AutoFixed => "🛠️ auto-fixed",
                 FixStatus::ClaudeFixed => "🧠 fixed by Claude",
                 FixStatus::NeedsReview => "⚠️ needs manual review",
+                FixStatus::RevertedTestsFailed => "↩️ fix reverted",
             };
             lines.push(format!(
                 "- `{}` ({}) — {} — {}",

@@ -1,5 +1,5 @@
 name: "autofix-bot"
-description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, asks Claude to fix what's left, and pushes the result back to the PR."
+description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, asks Claude to fix what's left, verifies with your test suite, and pushes the result back to the PR."
 branding:
   icon: "tool"
   color: "purple"
@@ -13,6 +13,9 @@ inputs:
   anthropic-api-key:
     description: "Anthropic API key. When set, files the linter couldn't fully auto-fix are sent to Claude for a deeper fix. Optional — without it, such files are just flagged as needing manual review."
     required: false
+  test-command:
+    description: "Shell command that runs this project's own test suite, e.g. \"npm test\", \"pytest\", \"cargo test\". When set, it's run after applying fixes but before pushing them — any fix that makes it fail is reverted instead of pushed. Optional — without it, fixes are pushed without this safety check."
+    required: false
 runs:
   using: "docker"
   image: "Dockerfile"
@@ -20,3 +23,4 @@ runs:
     GITHUB_TOKEN: ${{ inputs.github-token }}
     PR_NUMBER: ${{ inputs.pr-number }}
     ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+    TEST_COMMAND: ${{ inputs.test-command }}
