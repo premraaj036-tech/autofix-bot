@@ -1,5 +1,5 @@
-name: "autofix-bot"
-description: "Scans a pull request's changed files, runs the right linter for each language, auto-fixes what it can, asks Claude to fix what's left, verifies with your test suite, and pushes the result back to the PR."
+name: "Autofix Bot — premraaj036"
+description: "Lints, auto-fixes, and pushes fixes back to pull requests across many languages, with Claude for the rest."
 branding:
   icon: "tool"
   color: "purple"
