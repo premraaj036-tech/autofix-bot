@@ -1,9 +1,16 @@
 # Example of how another repo would use this bot. Copy this file into that repo's own
 # .github/workflows/ folder (adjusting the `uses:` line to point at this repo, e.g.
-# premraaj036-tech/autofix-bot@main), and it will comment on every pull request.
+# premraaj036-tech/autofix-bot@main), and it will comment on (and push fixes to) every pull request.
+#
+# Two things to set up in the CONSUMING repo (not needed in this repo itself):
+#   1. Settings → Actions → General → Workflow permissions → "Read and write permissions",
+#      so the bot can push its fixes back to the PR branch.
+#   2. (Optional) Settings → Secrets and variables → Actions → add a secret named
+#      ANTHROPIC_API_KEY, so files the linter can't auto-fix get a deeper fix from Claude.
 name: autofix-bot
 on:
-  workflow_dispatch: {}
+  pull_request:
+    types: [opened, synchronize, reopened]
 
 jobs:
   scan-and-fix:
@@ -12,8 +19,14 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      # Check out the PR's own branch (not GitHub's synthetic merge ref) so the bot can push
+      # its fixes straight onto it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
       - uses: premraaj036-tech/autofix-bot@main
         with:
           github-token: ${{ github.token }}
           pr-number: ${{ github.event.pull_request.number }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}

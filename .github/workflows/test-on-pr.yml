@@ -1,3 +1,6 @@
+# Runs the bot against this very repo's own pull requests, using the action defined locally
+# (`uses: ./`), so we can test changes before publishing them. Not meant for other repos to copy —
+# see example-usage.yml for that.
 name: Test autofix-bot
 on:
   pull_request:
@@ -9,8 +12,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # Check out the PR's own branch (not GitHub's synthetic merge ref) so the bot can push
+      # its fixes straight onto it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
       - uses: ./
         with:
           github-token: ${{ github.token }}
           pr-number: ${{ github.event.pull_request.number }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}

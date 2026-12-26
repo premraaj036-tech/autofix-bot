@@ -3,11 +3,13 @@ mod linters;
 use anyhow::{Context, Result};
 use clap::Parser;
 use octocrab::Octocrab;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use tracing::{info, warn};
 
 /// autofix-bot: scans the files changed in a pull request, runs the right linter for each
-/// language it finds, auto-fixes what it can, and reports back on the PR.
+/// language it finds, auto-fixes what it can, asks Claude to fix what the linter couldn't, and
+/// pushes the result back onto the pull request's branch.
 #[derive(Parser, Debug)]
 struct Args {
     /// owner/repo, e.g. "premraaj036-tech/autofix-bot". Defaults to $GITHUB_REPOSITORY.
@@ -18,21 +20,37 @@ struct Args {
     #[arg(long, env = "PR_NUMBER")]
     pr_number: u64,
 
-    /// GitHub token with permission to read the PR and post comments. Defaults to $GITHUB_TOKEN.
+    /// GitHub token with permission to read the PR, push commits, and post comments.
     #[arg(long, env = "GITHUB_TOKEN")]
     github_token: String,
+
+    /// Anthropic API key. When set, files a linter couldn't fully auto-fix are sent to Claude for
+    /// a deeper fix. When not set, those files are just reported as needing manual review.
+    #[arg(long, env = "ANTHROPIC_API_KEY")]
+    anthropic_api_key: Option<String>,
 
     /// Where the repo is checked out locally (the Action always checks it out before running us).
     #[arg(long, default_value = ".")]
     workdir: PathBuf,
 }
 
+/// What happened to one changed file.
+enum FixStatus {
+    /// The linter found nothing wrong.
+    Clean,
+    /// The linter's own `--fix` resolved everything.
+    AutoFixed,
+    /// The linter couldn't fully fix it, so Claude rewrote the file.
+    ClaudeFixed,
+    /// Still has issues: no fixer available, and no Claude key configured (or Claude failed).
+    NeedsReview,
+}
+
 /// What we found (and, if possible, fixed) in one file.
 struct FileResult {
     path: String,
     language: &'static str,
-    checked: bool,
-    fixed: bool,
+    status: FixStatus,
     issues_summary: String,
 }
 
@@ -58,6 +76,8 @@ async fn main() -> Result<()> {
         .context("could not list the pull request's changed files")?;
 
     let mut results = Vec::new();
+    let mut any_modified = false;
+
     for file in &changed_files {
         let rel_path = PathBuf::from(&file.filename);
         let full_path = args.workdir.join(&rel_path);
@@ -68,37 +88,219 @@ async fn main() -> Result<()> {
             continue; // e.g. the file was deleted in this PR
         }
         if !linters::is_available(linter) {
-            warn!("{} would be linted with {}, but it isn't installed on this runner — skipping", file.filename, linter.name);
+            warn!(
+                "{} would be linted with {}, but it isn't installed on this runner — skipping",
+                file.filename, linter.name
+            );
             continue;
         }
 
         let file_arg = linter.per_file.then_some(full_path.as_path());
-        let check_output = linters::run(linter.check_cmd, file_arg)
-            .with_context(|| format!("running {} on {}", linter.name, file.filename))?;
-        let had_issues = !check_output.status.success() || !check_output.stdout.is_empty();
 
-        let mut fixed = false;
+        let initial_check = linters::run(linter.check_cmd, file_arg)
+            .with_context(|| format!("running {} on {}", linter.name, file.filename))?;
+        let mut had_issues = !initial_check.status.success() || !initial_check.stdout.is_empty();
+        let original_issue_count = if had_issues {
+            count_issues(&initial_check.stdout)
+        } else {
+            0
+        };
+
+        let mut latest_output = initial_check;
+        let mut modified = false;
+
         if had_issues {
             if let Some(fix_cmd) = linter.fix_cmd {
-                let fix_output = linters::run(fix_cmd, file_arg)?;
-                fixed = fix_output.status.success();
+                let fix_result = linters::run(fix_cmd, file_arg)?;
+                if fix_result.status.success() {
+                    modified = true;
+                    let recheck = linters::run(linter.check_cmd, file_arg).with_context(|| {
+                        format!("re-checking {} after auto-fixing", file.filename)
+                    })?;
+                    had_issues = !recheck.status.success() || !recheck.stdout.is_empty();
+                    latest_output = recheck;
+                }
             }
         }
+
+        let status = if !had_issues {
+            if modified {
+                FixStatus::AutoFixed
+            } else {
+                FixStatus::Clean
+            }
+        } else if let Some(api_key) = &args.anthropic_api_key {
+            match claude_fix(
+                api_key,
+                linter.name,
+                &file.filename,
+                &full_path,
+                &latest_output.stdout,
+            )
+            .await
+            {
+                Ok(()) => {
+                    modified = true;
+                    FixStatus::ClaudeFixed
+                }
+                Err(e) => {
+                    warn!("Claude could not fix {}: {e:#}", file.filename);
+                    FixStatus::NeedsReview
+                }
+            }
+        } else {
+            FixStatus::NeedsReview
+        };
+
+        if modified {
+            any_modified = true;
+        }
+
+        let issues_summary = match status {
+            FixStatus::Clean => "clean".to_string(),
+            FixStatus::AutoFixed => format!("{original_issue_count} issue(s) found, auto-fixed"),
+            FixStatus::ClaudeFixed => {
+                format!("{original_issue_count} issue(s) found, fixed by Claude")
+            }
+            FixStatus::NeedsReview => {
+                format!("{original_issue_count} issue(s) found, needs manual review")
+            }
+        };
 
         results.push(FileResult {
             path: file.filename.clone(),
             language: linter.name,
-            checked: true,
-            fixed,
-            issues_summary: if had_issues {
-                format!("{} issue(s) found", count_issues(&check_output.stdout))
-            } else {
-                "clean".to_string()
-            },
+            status,
+            issues_summary,
         });
     }
 
+    if any_modified {
+        if let Err(e) = commit_and_push(&args.workdir, args.pr_number) {
+            warn!("could not push fixes back to the PR branch: {e:#}");
+        }
+    }
+
     post_summary_comment(&octo, owner, repo, args.pr_number, &results).await?;
+    Ok(())
+}
+
+/// Ask Claude to rewrite a file so it resolves the linter's remaining complaints, and write the
+/// result back over the original file. The actual commit/push happens later, once per run.
+async fn claude_fix(
+    api_key: &str,
+    language: &str,
+    rel_path: &str,
+    full_path: &Path,
+    lint_output: &[u8],
+) -> Result<()> {
+    let original = std::fs::read_to_string(full_path)
+        .with_context(|| format!("reading {rel_path} to send to Claude"))?;
+    let lint_text = String::from_utf8_lossy(lint_output);
+
+    let prompt = format!(
+        "You are fixing a {language} source file so it passes its linter.\n\n\
+         Linter output describing the problems:\n{lint_text}\n\n\
+         Current full contents of `{rel_path}`:\n{original}\n\n\
+         Return ONLY the complete corrected file content that should replace this file. \
+         Do not include any explanation, commentary, or Markdown code fences — just the raw \
+         file content, nothing else."
+    );
+
+    let client = reqwest::Client::new();
+    let response = client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&serde_json::json!({
+            "model": "claude-sonnet-5",
+            "max_tokens": 4096,
+            "messages": [{"role": "user", "content": prompt}]
+        }))
+        .send()
+        .await
+        .context("calling the Anthropic API")?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        anyhow::bail!("Anthropic API returned {status}: {body}");
+    }
+
+    let parsed: serde_json::Value = response
+        .json()
+        .await
+        .context("parsing the Anthropic API's response")?;
+    let text = parsed
+        .get("content")
+        .and_then(|c| c.get(0))
+        .and_then(|b| b.get("text"))
+        .and_then(|t| t.as_str())
+        .context("the Anthropic API's response had no text content")?;
+
+    let cleaned = strip_code_fences(text);
+    std::fs::write(full_path, cleaned)
+        .with_context(|| format!("writing Claude's fix back to {rel_path}"))?;
+    Ok(())
+}
+
+/// Claude sometimes wraps its answer in a ```lang fence even when asked not to; strip it off so we
+/// never write literal backticks into the file.
+fn strip_code_fences(text: &str) -> String {
+    let trimmed = text.trim();
+    let body = if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = rest.strip_prefix(|c: char| c.is_alphanumeric()).unwrap_or(rest);
+        let rest = rest.split_once('\n').map(|(_, r)| r).unwrap_or(rest);
+        rest.strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    format!("{body}\n")
+}
+
+/// Commits every working-tree change (the linters' and Claude's fixes) and pushes it to whatever
+/// branch is currently checked out — which, as long as the workflow checked out the PR's own head
+/// branch (not GitHub's synthetic merge ref), is the pull request's branch itself.
+fn commit_and_push(workdir: &Path, pr_number: u64) -> Result<()> {
+    let run_git = |args: &[&str]| -> Result<()> {
+        let status = Command::new("git")
+            .current_dir(workdir)
+            .args(args)
+            .status()
+            .with_context(|| format!("running git {args:?}"))?;
+        if !status.success() {
+            anyhow::bail!("git {args:?} exited with {status}");
+        }
+        Ok(())
+    };
+
+    run_git(&["config", "user.name", "autofix-bot"])?;
+    run_git(&[
+        "config",
+        "user.email",
+        "autofix-bot@users.noreply.github.com",
+    ])?;
+    run_git(&["add", "-A"])?;
+
+    let nothing_to_commit = Command::new("git")
+        .current_dir(workdir)
+        .args(["diff", "--cached", "--quiet"])
+        .status()
+        .context("checking whether the fixes changed anything")?
+        .success();
+    if nothing_to_commit {
+        info!("fixes didn't change any file's content — nothing to commit");
+        return Ok(());
+    }
+
+    run_git(&[
+        "commit",
+        "-m",
+        &format!("autofix-bot: automated fixes for PR #{pr_number}"),
+    ])?;
+    run_git(&["push"])?;
+    info!("pushed autofix-bot's fixes to the PR branch");
     Ok(())
 }
 
@@ -133,8 +335,16 @@ async fn post_summary_comment(
     } else {
         let mut lines = vec!["🤖 **autofix-bot** scanned this PR:\n".to_string()];
         for r in results {
-            let status = if r.fixed { "🛠️ auto-fixed" } else if r.checked { "✅ checked" } else { "skipped" };
-            lines.push(format!("- `{}` ({}) — {} — {}", r.path, r.language, status, r.issues_summary));
+            let status_label = match r.status {
+                FixStatus::Clean => "✅ checked",
+                FixStatus::AutoFixed => "🛠️ auto-fixed",
+                FixStatus::ClaudeFixed => "🧠 fixed by Claude",
+                FixStatus::NeedsReview => "⚠️ needs manual review",
+            };
+            lines.push(format!(
+                "- `{}` ({}) — {} — {}",
+                r.path, r.language, status_label, r.issues_summary
+            ));
         }
         lines.join("\n")
     };

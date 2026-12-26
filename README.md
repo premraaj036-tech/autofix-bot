@@ -1,9 +1,9 @@
 # autofix-bot
 
 A GitHub Action, written in Rust, that scans a pull request's changed files, runs the right
-linter for whatever language each file is written in, auto-fixes what it safely can, and comments
-the results back on the PR. Where a linter can only *report* a problem rather than fix it, a later
-phase hands that off to Claude to propose a patch.
+linter for whatever language each file is written in, auto-fixes what it safely can, asks Claude to
+fix what the linter couldn't, and pushes the result straight back onto the PR's branch (plus a
+summary comment explaining what happened to each file).
 
 ## Why "any language" is realistic
 
@@ -20,15 +20,37 @@ usually just one more entry in that list, not new analysis code.
 2. Lists the files changed in that PR via the GitHub API.
 3. For each file, looks up its language by extension and checks whether that language's linter is
    installed in this Action's container.
-4. Runs the linter's check command; if it reports problems and has a `--fix`-style flag, runs that too.
-5. Posts a summary comment on the PR: which files were checked, in what language, and what happened.
+4. Runs the linter's check command; if it reports problems and has a `--fix`-style flag, runs that
+   too, then re-checks to see if anything is left.
+5. Anything still broken (no auto-fix available, or the auto-fix didn't resolve everything) is sent
+   to Claude — the file's content plus the linter's complaint — if an `ANTHROPIC_API_KEY` was
+   configured; Claude's rewritten file replaces the original.
+6. If any file changed (by a linter's `--fix` or by Claude), commits all of them as `autofix-bot`
+   and pushes straight onto the PR's branch.
+7. Posts a summary comment on the PR: which files were checked, in what language, and what happened
+   to each (clean / auto-fixed / fixed by Claude / needs manual review).
+
+## Setting it up in a repo (not needed in *this* repo)
+
+1. **Settings → Actions → General → Workflow permissions** → select "Read and write permissions".
+   Without this, the bot can comment but can't push its fixes.
+2. *(Optional, for Phase 4 deep fixes)* **Settings → Secrets and variables → Actions** → add a
+   repository secret named `ANTHROPIC_API_KEY`. Without it, files a linter can't auto-fix are just
+   flagged "needs manual review" instead of being sent to Claude.
+3. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
+   repo's own `.github/workflows/` folder.
+
+**Known limitation:** pushing fixes back only works for pull requests from branches in the *same*
+repository. A PR from a fork can't be pushed to by a workflow running with the base repo's token —
+that's a GitHub security restriction, not something this bot can work around. Forked PRs still get
+the summary comment either way.
 
 ## Project status — build phases
 
 - [x] **Phase 1** — skeleton: Action boots, reads the PR, can talk to the GitHub API.
 - [x] **Phase 2** — linter integration: detect language, run its linter, apply its own auto-fix, report back.
-- [ ] **Phase 3** — many languages: the registry already lists ~15; the goal is broad real-world coverage, added incrementally and tested one at a time.
-- [ ] **Phase 4** — deep fixes: for issues no linter can auto-fix, send the code + the problem to Claude and apply the patch it proposes.
+- [x] **Phase 3** — many languages: the registry lists ~15; verified end-to-end on Python, JavaScript and Rust so far — the rest are wired up but not yet proven on a real PR.
+- [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
 - [ ] **Phase 5** — safety net: run the project's own tests after any fix, before committing, and automatically back out a fix that breaks them. Then: publish to the GitHub Marketplace.
 
 ## Local development
