@@ -7,6 +7,9 @@
 #      so the bot can push its fixes back to the PR branch.
 #   2. (Optional) Settings → Secrets and variables → Actions → add a secret named
 #      ANTHROPIC_API_KEY, so files the linter can't auto-fix get a deeper fix from Claude.
+#   3. (Optional, recommended) Set `test-command:` below to however this repo runs its own tests
+#      (e.g. "npm test", "pytest", "cargo test"). Any fix that makes it fail gets reverted instead
+#      of pushed, so a bad auto-fix can never break your build.
 name: autofix-bot
 on:
   pull_request:
@@ -30,3 +33,4 @@ jobs:
           github-token: ${{ github.token }}
           pr-number: ${{ github.event.pull_request.number }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          test-command: "" # e.g. "npm test" — see note 3 above

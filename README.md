@@ -25,10 +25,12 @@ usually just one more entry in that list, not new analysis code.
 5. Anything still broken (no auto-fix available, or the auto-fix didn't resolve everything) is sent
    to Claude — the file's content plus the linter's complaint — if an `ANTHROPIC_API_KEY` was
    configured; Claude's rewritten file replaces the original.
-6. If any file changed (by a linter's `--fix` or by Claude), commits all of them as `autofix-bot`
-   and pushes straight onto the PR's branch.
-7. Posts a summary comment on the PR: which files were checked, in what language, and what happened
-   to each (clean / auto-fixed / fixed by Claude / needs manual review).
+6. If any file changed (by a linter's `--fix` or by Claude) and a `test-command` was configured,
+   runs it. If it fails, every change from this run is reverted — a bad fix never gets committed.
+7. If any file is still changed, commits all of them as `autofix-bot` and pushes straight onto the
+   PR's branch.
+8. Posts a summary comment on the PR: which files were checked, in what language, and what happened
+   to each (clean / auto-fixed / fixed by Claude / needs manual review / reverted because tests failed).
 
 ## Setting it up in a repo (not needed in *this* repo)
 
@@ -37,7 +39,10 @@ usually just one more entry in that list, not new analysis code.
 2. *(Optional, for Phase 4 deep fixes)* **Settings → Secrets and variables → Actions** → add a
    repository secret named `ANTHROPIC_API_KEY`. Without it, files a linter can't auto-fix are just
    flagged "needs manual review" instead of being sent to Claude.
-3. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
+3. *(Optional, recommended, for Phase 5's safety net)* In the workflow file, set `test-command:` to
+   however that repo runs its own tests (e.g. `"npm test"`, `"pytest"`, `"cargo test"`). Without it,
+   fixes are pushed without being verified against the project's tests first.
+4. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
    repo's own `.github/workflows/` folder.
 
 **Known limitation:** pushing fixes back only works for pull requests from branches in the *same*
@@ -51,7 +56,7 @@ the summary comment either way.
 - [x] **Phase 2** — linter integration: detect language, run its linter, apply its own auto-fix, report back.
 - [x] **Phase 3** — many languages: the registry lists ~15; verified end-to-end on Python, JavaScript and Rust so far — the rest are wired up but not yet proven on a real PR.
 - [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
-- [ ] **Phase 5** — safety net: run the project's own tests after any fix, before committing, and automatically back out a fix that breaks them. Then: publish to the GitHub Marketplace.
+- [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it. Remaining: publish to the GitHub Marketplace.
 
 ## Local development
 
