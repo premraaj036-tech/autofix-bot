@@ -3,8 +3,7 @@
 # premraaj036-tech/autofix-bot@main), and it will comment on every pull request.
 name: autofix-bot
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch: {}
 
 jobs:
   scan-and-fix:
