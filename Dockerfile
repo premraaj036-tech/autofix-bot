@@ -1,7 +1,12 @@
 # Builds the autofix-bot binary, then ships it in a slim image alongside the linters it knows
-# how to call. (Add more `apt`/`pip`/`npm install -g` lines here as more languages are wired up —
-# a tool only gets used if it's actually installed in this image; otherwise that language's files
-# are skipped for now, never silently mis-fixed.)
+# how to call. (Add more install steps here as more languages are wired up — a tool only gets
+# used if it's actually installed in this image; otherwise that language's files are skipped,
+# never silently mis-fixed.)
+#
+# Not installed here, on purpose: a C# linter needs the full .NET SDK, and a Swift linter needs
+# the Swift toolchain — both are hundreds of MB to several GB and would turn this into a very
+# different (and very slow to build) image. Those two languages stay registered in
+# src/linters.rs but are simply skipped at runtime (same as any tool that isn't installed).
 FROM rust:1-slim-bookworm AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config libssl-dev \
@@ -16,10 +21,31 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates git python3-pip nodejs npm shellcheck \
+        ca-certificates curl git \
+        python3-pip nodejs npm \
+        shellcheck \
+        golang-go \
+        default-jre-headless checkstyle \
+        clang-tidy \
+        ruby ruby-dev build-essential \
+        php-cli php-xml \
     && pip install --break-system-packages ruff \
-    && npm install -g eslint \
+    && npm install -g eslint stylelint stylelint-config-standard \
+    && gem install rubocop --no-document \
+    # golangci-lint: official install script, pinned to its documented install location.
+    && curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
+        | sh -s -- -b /usr/local/bin \
+    # PHP_CodeSniffer: ships as standalone .phar files, no package manager needed.
+    && curl -fsSL -o /usr/local/bin/phpcs https://github.com/PHPCSStandards/PHP_CodeSniffer/releases/latest/download/phpcs.phar \
+    && curl -fsSL -o /usr/local/bin/phpcbf https://github.com/PHPCSStandards/PHP_CodeSniffer/releases/latest/download/phpcbf.phar \
+    && chmod +x /usr/local/bin/phpcs /usr/local/bin/phpcbf \
+    # ktlint: standalone executable jar from its GitHub releases.
+    && curl -fsSL -o /usr/local/bin/ktlint https://github.com/pinterest/ktlint/releases/latest/download/ktlint \
+    && chmod +x /usr/local/bin/ktlint \
     && rm -rf /var/lib/apt/lists/*
+# Small default configs for linters that refuse to run at all without one (ESLint, stylelint,
+# checkstyle). Used only as a fallback — see the comment on each entry in src/linters.rs.
+COPY configs /opt/lint-configs
 # Bring over the Rust toolchain (cargo + clippy) from the builder stage, so .rs files can be linted too.
 COPY --from=builder /usr/local/cargo /usr/local/cargo
 COPY --from=builder /usr/local/rustup /usr/local/rustup

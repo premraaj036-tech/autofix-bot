@@ -28,16 +28,22 @@ pub struct Linter {
 pub const LINTERS: &[Linter] = &[
     Linter { name: "Rust", extensions: &["rs"], check_cmd: &["cargo", "clippy", "--message-format=json"], fix_cmd: Some(&["cargo", "clippy", "--fix", "--allow-dirty", "--allow-staged"]), per_file: false },
     Linter { name: "Python", extensions: &["py"], check_cmd: &["ruff", "check", "--output-format=json", "{file}"], fix_cmd: Some(&["ruff", "check", "--fix", "{file}"]), per_file: true },
-    Linter { name: "JavaScript", extensions: &["js", "jsx", "mjs", "cjs"], check_cmd: &["eslint", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--fix", "{file}"]), per_file: true },
-    Linter { name: "TypeScript", extensions: &["ts", "tsx"], check_cmd: &["eslint", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--fix", "{file}"]), per_file: true },
+    // JS/TS: `--config` points at a small bundled fallback ruleset, used only when the
+    // target repo has no eslint.config.js of its own to pick up instead. ESLint prefers a
+    // config file actually present in the directory tree over `--config`, so a repo with its
+    // own setup keeps using it.
+    Linter { name: "JavaScript", extensions: &["js", "jsx", "mjs", "cjs"], check_cmd: &["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--fix", "{file}"]), per_file: true },
+    Linter { name: "TypeScript", extensions: &["ts", "tsx"], check_cmd: &["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--fix", "{file}"]), per_file: true },
     Linter { name: "Go", extensions: &["go"], check_cmd: &["golangci-lint", "run", "--output.json.path=stdout"], fix_cmd: Some(&["golangci-lint", "run", "--fix"]), per_file: false },
-    Linter { name: "Java", extensions: &["java"], check_cmd: &["checkstyle", "-f", "json", "{file}"], fix_cmd: None, per_file: true },
-    Linter { name: "C", extensions: &["c", "h"], check_cmd: &["clang-tidy", "{file}"], fix_cmd: Some(&["clang-tidy", "--fix", "{file}"]), per_file: true },
-    Linter { name: "C++", extensions: &["cpp", "cc", "cxx", "hpp"], check_cmd: &["clang-tidy", "{file}"], fix_cmd: Some(&["clang-tidy", "--fix", "{file}"]), per_file: true },
+    Linter { name: "Java", extensions: &["java"], check_cmd: &["checkstyle", "-f", "json", "-c", "/opt/lint-configs/checkstyle.xml", "{file}"], fix_cmd: None, per_file: true },
+    // `--checks=*` because clang-tidy's own built-in default (with no `.clang-tidy` file in the
+    // repo) enables almost nothing — this bundled default casts a much wider, more useful net.
+    Linter { name: "C", extensions: &["c", "h"], check_cmd: &["clang-tidy", "--checks=*", "{file}", "--"], fix_cmd: Some(&["clang-tidy", "--checks=*", "--fix", "{file}", "--"]), per_file: true },
+    Linter { name: "C++", extensions: &["cpp", "cc", "cxx", "hpp"], check_cmd: &["clang-tidy", "--checks=*", "{file}", "--"], fix_cmd: Some(&["clang-tidy", "--checks=*", "--fix", "{file}", "--"]), per_file: true },
     Linter { name: "Ruby", extensions: &["rb"], check_cmd: &["rubocop", "--format=json", "{file}"], fix_cmd: Some(&["rubocop", "--autocorrect", "{file}"]), per_file: true },
-    Linter { name: "PHP", extensions: &["php"], check_cmd: &["phpcs", "--report=json", "{file}"], fix_cmd: Some(&["phpcbf", "{file}"]), per_file: true },
+    Linter { name: "PHP", extensions: &["php"], check_cmd: &["phpcs", "--standard=PSR12", "--report=json", "{file}"], fix_cmd: Some(&["phpcbf", "--standard=PSR12", "{file}"]), per_file: true },
     Linter { name: "Shell", extensions: &["sh", "bash"], check_cmd: &["shellcheck", "--format=json", "{file}"], fix_cmd: None, per_file: true },
-    Linter { name: "CSS", extensions: &["css", "scss"], check_cmd: &["stylelint", "--formatter=json", "{file}"], fix_cmd: Some(&["stylelint", "--fix", "{file}"]), per_file: true },
+    Linter { name: "CSS", extensions: &["css", "scss"], check_cmd: &["stylelint", "--config", "/opt/lint-configs/stylelint.json", "--formatter=json", "{file}"], fix_cmd: Some(&["stylelint", "--config", "/opt/lint-configs/stylelint.json", "--fix", "{file}"]), per_file: true },
     Linter { name: "C#", extensions: &["cs"], check_cmd: &["dotnet", "format", "--verify-no-changes", "--report", "{file}"], fix_cmd: Some(&["dotnet", "format"]), per_file: false },
     Linter { name: "Swift", extensions: &["swift"], check_cmd: &["swiftlint", "lint", "--reporter", "json", "--path", "{file}"], fix_cmd: Some(&["swiftlint", "--fix", "--path", "{file}"]), per_file: true },
     Linter { name: "Kotlin", extensions: &["kt", "kts"], check_cmd: &["ktlint", "{file}"], fix_cmd: Some(&["ktlint", "-F", "{file}"]), per_file: true },
