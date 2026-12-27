@@ -1,3 +1,4 @@
+mod config;
 mod linters;
 
 use anyhow::{Context, Result};
@@ -80,6 +81,14 @@ async fn main() -> Result<()> {
         .build()
         .context("could not build a GitHub API client from GITHUB_TOKEN")?;
 
+    let config = match config::Config::load(&args.workdir) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("ignoring .autofix-bot.yml ({e:#}) — using default settings for this run");
+            config::Config::default()
+        }
+    };
+
     info!("fetching the list of files changed in PR #{}", args.pr_number);
     let changed_files = octo
         .pulls(owner, repo)
@@ -89,13 +98,20 @@ async fn main() -> Result<()> {
 
     let mut results = Vec::new();
     let mut any_modified = false;
+    let mut claude_calls_used = 0usize;
 
     for file in &changed_files {
         let rel_path = PathBuf::from(&file.filename);
         let full_path = args.workdir.join(&rel_path);
+        if config.is_ignored(&rel_path) {
+            continue; // repo opted this path out via .autofix-bot.yml's `ignore:` list
+        }
         let Some(linter) = linters::linter_for(&rel_path) else {
             continue; // we don't recognize this file's language yet — nothing to do (for now)
         };
+        if !config.language_enabled(linter.name) {
+            continue; // repo opted this language out via .autofix-bot.yml's `languages:` settings
+        }
         if !full_path.exists() {
             continue; // e.g. the file was deleted in this PR
         }
@@ -135,13 +151,18 @@ async fn main() -> Result<()> {
             }
         }
 
+        let claude_limit_reached = matches!(config.max_claude_files, Some(max) if claude_calls_used >= max);
+
         let status = if !had_issues {
             if modified {
                 FixStatus::AutoFixed
             } else {
                 FixStatus::Clean
             }
+        } else if claude_limit_reached {
+            FixStatus::NeedsReview
         } else if let Some(api_key) = &args.anthropic_api_key {
+            claude_calls_used += 1;
             match claude_fix(
                 api_key,
                 linter.name,
@@ -174,6 +195,11 @@ async fn main() -> Result<()> {
             FixStatus::ClaudeFixed => {
                 format!("{original_issue_count} issue(s) found, fixed by Claude")
             }
+            FixStatus::NeedsReview if claude_limit_reached => format!(
+                "{original_issue_count} issue(s) found, needs manual review — Claude fix skipped \
+                 (max_claude_files limit of {} reached for this run)",
+                config.max_claude_files.unwrap_or(0)
+            ),
             FixStatus::NeedsReview => {
                 format!("{original_issue_count} issue(s) found, needs manual review")
             }
@@ -192,45 +218,143 @@ async fn main() -> Result<()> {
     }
 
     if any_modified {
-        let tests_ok = match &args.test_command {
-            None => true, // no safety net configured — push as-is, same as before Phase 5
-            Some(cmd) => match run_tests(&args.workdir, cmd) {
-                Ok(passed) => passed,
-                Err(e) => {
-                    warn!(
-                        "could not run the test command `{cmd}` ({e:#}) — pushing fixes without \
-                         the safety-net check"
-                    );
-                    true
-                }
-            },
-        };
-
-        if tests_ok {
-            if let Err(e) = commit_and_push(&args.workdir, args.pr_number) {
-                warn!("could not push fixes back to the PR branch: {e:#}");
+        if config.dry_run {
+            info!("dry-run mode (.autofix-bot.yml): reverting fixes instead of pushing them");
+            if let Err(e) = revert_working_tree(&args.workdir) {
+                warn!("could not revert the working tree after dry-run: {e:#}");
             }
         } else {
-            warn!(
-                "`{}` failed after applying fixes — reverting every change from this run",
-                args.test_command.as_deref().unwrap_or("")
-            );
-            if let Err(e) = revert_working_tree(&args.workdir) {
-                warn!("could not revert the fixes after the test command failed: {e:#}");
-            }
-            for r in results.iter_mut() {
-                if r.modified {
-                    r.status = FixStatus::RevertedTestsFailed;
-                    r.issues_summary = format!(
-                        "fix reverted — broke `{}`",
-                        args.test_command.as_deref().unwrap_or("the test command")
-                    );
+            let tests_ok = match &args.test_command {
+                None => true, // no safety net configured — push as-is, same as before Phase 5
+                Some(cmd) => match run_tests(&args.workdir, cmd) {
+                    Ok(passed) => passed,
+                    Err(e) => {
+                        warn!(
+                            "could not run the test command `{cmd}` ({e:#}) — pushing fixes \
+                             without the safety-net check"
+                        );
+                        true
+                    }
+                },
+            };
+
+            if tests_ok {
+                if let Err(e) = commit_and_push(&args.workdir, args.pr_number) {
+                    warn!("could not push fixes back to the PR branch: {e:#}");
+                }
+            } else {
+                warn!(
+                    "`{}` failed after applying fixes — reverting every change from this run",
+                    args.test_command.as_deref().unwrap_or("")
+                );
+                if let Err(e) = revert_working_tree(&args.workdir) {
+                    warn!("could not revert the fixes after the test command failed: {e:#}");
+                }
+                for r in results.iter_mut() {
+                    if r.modified {
+                        r.status = FixStatus::RevertedTestsFailed;
+                        r.issues_summary = format!(
+                            "fix reverted — broke `{}`",
+                            args.test_command.as_deref().unwrap_or("the test command")
+                        );
+                    }
                 }
             }
         }
     }
 
-    post_summary_comment(&octo, owner, repo, args.pr_number, &results).await?;
+    post_summary_comment(&octo, owner, repo, args.pr_number, &results, config.dry_run).await?;
+
+    if let Err(e) = post_check_run(&octo, owner, repo, args.pr_number, &results, config.dry_run).await {
+        // A rich Check Run is a nice-to-have on top of the comment above, which already carries
+        // the full result — so a failure here (e.g. missing `checks: write` permission) is only
+        // ever logged, never fatal to the run.
+        warn!("could not create a Check Run for this scan: {e:#}");
+    }
+
+    Ok(())
+}
+
+/// Posts the same results as a GitHub Check Run (shown in the PR's "Checks" tab, alongside
+/// everything else that ran), in addition to the plain-text PR comment. Needs the workflow's
+/// token to have `checks: write` permission — if it doesn't, this just fails quietly and the
+/// PR comment is still there with the full story.
+async fn post_check_run(
+    octo: &Octocrab,
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+    results: &[FileResult],
+    dry_run: bool,
+) -> Result<()> {
+    use octocrab::params::checks::{CheckRunConclusion, CheckRunOutput, CheckRunStatus};
+
+    let pr = octo
+        .pulls(owner, repo)
+        .get(pr_number)
+        .await
+        .context("could not look up the PR to find its head commit")?;
+    let head_sha = pr.head.sha;
+
+    let needs_attention = results.iter().any(|r| {
+        matches!(
+            r.status,
+            FixStatus::NeedsReview | FixStatus::RevertedTestsFailed
+        )
+    });
+    let conclusion = if needs_attention {
+        CheckRunConclusion::Neutral // advisory, not a hard failure — doesn't block merging by itself
+    } else {
+        CheckRunConclusion::Success
+    };
+
+    let title = if results.is_empty() {
+        "No recognized languages in this PR".to_string()
+    } else if needs_attention {
+        "Some files need manual review".to_string()
+    } else {
+        "All scanned files are clean or auto-fixed".to_string()
+    };
+
+    let dry_run_note = if dry_run {
+        "_Dry-run mode: nothing was committed or pushed._\n\n"
+    } else {
+        ""
+    };
+    let summary = if results.is_empty() {
+        format!("{dry_run_note}No files in this PR matched a language this bot currently lints.")
+    } else {
+        let mut lines = vec![format!("{dry_run_note}| File | Language | Result |"), "|---|---|---|".to_string()];
+        for r in results {
+            let status_label = match r.status {
+                FixStatus::Clean => "✅ checked",
+                FixStatus::AutoFixed => "🛠️ auto-fixed",
+                FixStatus::ClaudeFixed => "🧠 fixed by Claude",
+                FixStatus::NeedsReview => "⚠️ needs manual review",
+                FixStatus::RevertedTestsFailed => "↩️ fix reverted",
+            };
+            lines.push(format!(
+                "| `{}` | {} | {} — {} |",
+                r.path, r.language, status_label, r.issues_summary
+            ));
+        }
+        lines.join("\n")
+    };
+
+    octo.checks(owner, repo)
+        .create_check_run("autofix-bot", head_sha)
+        .status(CheckRunStatus::Completed)
+        .conclusion(conclusion)
+        .output(CheckRunOutput {
+            title,
+            summary,
+            text: None,
+            annotations: vec![],
+            images: vec![],
+        })
+        .send()
+        .await
+        .context("could not create the Check Run")?;
     Ok(())
 }
 
@@ -403,12 +527,22 @@ async fn post_summary_comment(
     repo: &str,
     pr_number: u64,
     results: &[FileResult],
+    dry_run: bool,
 ) -> Result<()> {
-    let body = if results.is_empty() {
-        "🤖 autofix-bot looked at this PR's changed files but didn't find any languages it currently knows how to lint. \
-         (It's still early days — more languages are on the way!)".to_string()
+    let dry_run_banner = if dry_run {
+        "🧪 **Dry-run mode** (set via `.autofix-bot.yml`) — this only reports what was found. \
+         No fixes were committed or pushed.\n\n"
     } else {
-        let mut lines = vec!["🤖 **autofix-bot** scanned this PR:\n".to_string()];
+        ""
+    };
+
+    let body = if results.is_empty() {
+        format!(
+            "{dry_run_banner}🤖 autofix-bot looked at this PR's changed files but didn't find any languages it currently knows how to lint. \
+             (It's still early days — more languages are on the way!)"
+        )
+    } else {
+        let mut lines = vec![format!("{dry_run_banner}🤖 **autofix-bot** scanned this PR:\n")];
         for r in results {
             let status_label = match r.status {
                 FixStatus::Clean => "✅ checked",

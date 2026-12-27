@@ -31,6 +31,46 @@ summary comment explaining what happened to each file).
 Whatever a linter can't auto-fix itself gets sent to Claude for a deeper fix, if an
 `ANTHROPIC_API_KEY` is configured — otherwise it's flagged "needs manual review".
 
+## Configuring a repo (`.autofix-bot.yml`)
+
+Drop a `.autofix-bot.yml` at the root of a repo this bot scans to customize its behavior for that
+repo. Every setting is optional — an absent file, or an empty one, behaves exactly like before
+this existed.
+
+```yaml
+# .autofix-bot.yml
+
+# Only run these languages (if set, this wins over `disable`). Names match the "Language" column
+# in the table above (case-insensitive).
+languages:
+  enable: [Python, JavaScript, Go]
+  # disable: [Kotlin]   # or, instead, run every language EXCEPT these
+
+# Never touch files matching these glob patterns, no matter what language they're in.
+ignore:
+  - "vendor/**"
+  - "**/*.generated.*"
+  - "third_party/**"
+
+# Only report issues — never auto-fix, commit, or push anything. A safe way to try the bot out
+# on a repo before trusting it to push changes.
+dry_run: false
+
+# Cap how many files in a single run get sent to Claude for a deep fix, so one huge PR can't run
+# up a large Anthropic API bill in one go. Files beyond the cap are flagged "needs manual review"
+# instead. Omit this key for no limit.
+max_claude_files: 10
+```
+
+## Where results show up
+
+Every run posts its findings in **two** places on the PR:
+- A **comment**, with the full list of files, their language, and what happened to each.
+- A **Check Run**, shown in the PR's **Checks** tab (next to any other CI checks), with the same
+  results in a table. This needs the workflow's token to have `checks: write` permission (already
+  set in [`example-usage.yml`](.github/workflows/example-usage.yml)) — if that permission is
+  missing, the Check Run is silently skipped and the comment still has the full story.
+
 ## Why "any language" is realistic
 
 Writing a static analyzer for every programming language from scratch is a years-long project on
@@ -43,20 +83,27 @@ usually just one more entry in that list, not new analysis code.
 ## How it works
 
 1. Triggered on a pull request (see [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) for how a repo wires this up).
-2. Lists the files changed in that PR via the GitHub API.
-3. For each file, looks up its language by extension and checks whether that language's linter is
-   installed in this Action's container.
-4. Runs the linter's check command; if it reports problems and has a `--fix`-style flag, runs that
+2. Loads that repo's `.autofix-bot.yml`, if it has one (see "Configuring a repo" above).
+3. Lists the files changed in that PR via the GitHub API, skipping any that the config's `ignore:`
+   patterns rule out.
+4. For each remaining file, looks up its language by extension, skips it if that language was
+   disabled in the config, and checks whether that language's linter is installed in this Action's
+   container.
+5. Runs the linter's check command; if it reports problems and has a `--fix`-style flag, runs that
    too, then re-checks to see if anything is left.
-5. Anything still broken (no auto-fix available, or the auto-fix didn't resolve everything) is sent
+6. Anything still broken (no auto-fix available, or the auto-fix didn't resolve everything) is sent
    to Claude — the file's content plus the linter's complaint — if an `ANTHROPIC_API_KEY` was
-   configured; Claude's rewritten file replaces the original.
-6. If any file changed (by a linter's `--fix` or by Claude) and a `test-command` was configured,
-   runs it. If it fails, every change from this run is reverted — a bad fix never gets committed.
-7. If any file is still changed, commits all of them as `autofix-bot` and pushes straight onto the
-   PR's branch.
-8. Posts a summary comment on the PR: which files were checked, in what language, and what happened
-   to each (clean / auto-fixed / fixed by Claude / needs manual review / reverted because tests failed).
+   configured and the run hasn't hit `max_claude_files` yet; Claude's rewritten file replaces the
+   original.
+7. If any file changed (by a linter's `--fix` or by Claude) and `dry_run` is **not** set, and a
+   `test-command` was configured, runs it. If it fails, every change from this run is reverted — a
+   bad fix never gets committed. If `dry_run` **is** set, every change is reverted regardless —
+   nothing from a dry run ever gets committed or pushed.
+8. If any file is still changed (and this isn't a dry run), commits all of them as `autofix-bot`
+   and pushes straight onto the PR's branch.
+9. Posts the results on the PR, both as a **comment** (clean / auto-fixed / fixed by Claude / needs
+   manual review / reverted because tests failed, per file) and as a **Check Run** in the PR's
+   Checks tab.
 
 ## Setting it up in a repo (not needed in *this* repo)
 
@@ -69,7 +116,11 @@ usually just one more entry in that list, not new analysis code.
    however that repo runs its own tests (e.g. `"npm test"`, `"pytest"`, `"cargo test"`). Without it,
    fixes are pushed without being verified against the project's tests first.
 4. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
-   repo's own `.github/workflows/` folder.
+   repo's own `.github/workflows/` folder, and change its trigger back to `pull_request:` (it's
+   `workflow_dispatch:` here only so this sample doesn't also run on *this* repo's own PRs). It
+   already requests `checks: write`, needed for the Check Run described below.
+5. *(Optional)* Add a `.autofix-bot.yml` to turn languages on/off, ignore paths, try dry-run mode,
+   or cap Claude usage — see "Configuring a repo" above.
 
 **Known limitations:**
 - Pushing fixes back only works for pull requests from branches in the *same* repository. A PR
@@ -93,6 +144,9 @@ usually just one more entry in that list, not new analysis code.
 - [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
 - [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it.
 - [x] **Published** on the [GitHub Marketplace](https://github.com/marketplace/actions/autofix-bot-premraaj036) as "Autofix Bot — premraaj036", and verified working out-of-the-box in a brand-new, separate demo repo with zero special setup beyond the standard workflow file.
+- [x] **Phase 6** — per-repo configuration and richer reporting: a `.autofix-bot.yml` file can turn
+  languages on/off, ignore paths, enable dry-run mode, and cap Claude usage per run; results are now
+  also posted as a GitHub Check Run (not just a comment).
 
 ## Local development
 
