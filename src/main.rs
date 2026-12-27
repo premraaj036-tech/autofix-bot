@@ -151,7 +151,12 @@ async fn main() -> Result<()> {
             }
         }
 
-        let claude_limit_reached = matches!(config.max_claude_files, Some(max) if claude_calls_used >= max);
+        // The cap only means anything when there's actually a Claude key to limit — without one,
+        // every unfixable file already says "needs manual review" for the ordinary reason (no
+        // key), and blaming that on a file-count cap that never got to do anything would be
+        // misleading.
+        let claude_limit_reached = args.anthropic_api_key.is_some()
+            && matches!(config.max_claude_files, Some(max) if claude_calls_used >= max);
 
         let status = if !had_issues {
             if modified {
