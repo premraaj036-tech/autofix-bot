@@ -45,16 +45,25 @@ usually just one more entry in that list, not new analysis code.
 4. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
    repo's own `.github/workflows/` folder.
 
-**Known limitation:** pushing fixes back only works for pull requests from branches in the *same*
-repository. A PR from a fork can't be pushed to by a workflow running with the base repo's token —
-that's a GitHub security restriction, not something this bot can work around. Forked PRs still get
-the summary comment either way.
+**Known limitations:**
+- Pushing fixes back only works for pull requests from branches in the *same* repository. A PR
+  from a fork can't be pushed to by a workflow running with the base repo's token — that's a
+  GitHub security restriction, not something this bot can work around. Forked PRs still get the
+  summary comment either way.
+- C# and Swift are registered in [`src/linters.rs`](src/linters.rs) but have no linter installed
+  in the Dockerfile — their toolchains (the full .NET SDK; the Swift compiler) are hundreds of MB
+  to several GB, which didn't seem worth it for this image. Files in those languages are simply
+  skipped for now, same as any tool that isn't installed.
+- For ESLint, stylelint, and Checkstyle (which all refuse to run with zero configuration), the
+  bundled [`configs/`](configs) folder supplies a small default ruleset as a fallback. A repo with
+  its own `eslint.config.js` keeps using that instead; stylelint and Checkstyle, by contrast,
+  always get the bundled config for now — a project-specific config for those isn't picked up yet.
 
 ## Project status — build phases
 
 - [x] **Phase 1** — skeleton: Action boots, reads the PR, can talk to the GitHub API.
 - [x] **Phase 2** — linter integration: detect language, run its linter, apply its own auto-fix, report back.
-- [x] **Phase 3** — many languages: the registry lists ~15; verified end-to-end on Python, JavaScript and Rust so far — the rest are wired up but not yet proven on a real PR.
+- [x] **Phase 3** — many languages: the registry lists ~15. Python, JavaScript, and Rust are verified end-to-end on a real PR; Go, Java, C, Ruby, PHP, CSS, and Kotlin now have their linters installed too (not yet each proven on a real PR); TypeScript and C++ share an installed linter with a sibling language (ESLint, clang-tidy) so likely work but aren't separately confirmed; C# and Swift are registered but intentionally not installed (see known limitations below).
 - [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
 - [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it. Remaining: publish to the GitHub Marketplace.
 
