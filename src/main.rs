@@ -272,9 +272,17 @@ async fn main() -> Result<()> {
 
     if let Err(e) = post_check_run(&octo, owner, repo, args.pr_number, &results, config.dry_run).await {
         // A rich Check Run is a nice-to-have on top of the comment above, which already carries
-        // the full result — so a failure here (e.g. missing `checks: write` permission) is only
-        // ever logged, never fatal to the run.
+        // the full result. TEMPORARY DEBUG AID: this run's own console output isn't visible in
+        // the Action log, so post the actual error as a PR comment too, instead of only logging
+        // it, so it can actually be seen while this feature is being verified.
         warn!("could not create a Check Run for this scan: {e:#}");
+        let _ = octo
+            .issues(owner, repo)
+            .create_comment(
+                args.pr_number,
+                format!("🧪 debug: creating the Check Run failed: {e:#}"),
+            )
+            .await;
     }
 
     Ok(())
