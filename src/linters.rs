@@ -34,7 +34,9 @@ pub const LINTERS: &[Linter] = &[
     // own setup keeps using it.
     Linter { name: "JavaScript", extensions: &["js", "jsx", "mjs", "cjs"], check_cmd: &["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--fix", "{file}"]), per_file: true },
     Linter { name: "TypeScript", extensions: &["ts", "tsx"], check_cmd: &["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--format=json", "{file}"], fix_cmd: Some(&["eslint", "--no-config-lookup", "--config", "/opt/lint-configs/eslint.config.js", "--fix", "{file}"]), per_file: true },
-    Linter { name: "Go", extensions: &["go"], check_cmd: &["golangci-lint", "run", "--output.json.path=stdout"], fix_cmd: Some(&["golangci-lint", "run", "--fix"]), per_file: false },
+    // v1.61.0's JSON output flag is `--out-format=json` (the `--output.json.path` form is
+// from golangci-lint v2's newer config syntax, which this pinned v1 build doesn't understand).
+Linter { name: "Go", extensions: &["go"], check_cmd: &["golangci-lint", "run", "--out-format=json"], fix_cmd: Some(&["golangci-lint", "run", "--fix"]), per_file: false },
     Linter { name: "Java", extensions: &["java"], check_cmd: &["checkstyle", "-f", "json", "-c", "/opt/lint-configs/checkstyle.xml", "{file}"], fix_cmd: None, per_file: true },
     // `--checks=*` because clang-tidy's own built-in default (with no `.clang-tidy` file in the
     // repo) enables almost nothing — this bundled default casts a much wider, more useful net.
