@@ -20,6 +20,10 @@ COPY src ./src
 RUN cargo build --release
 
 FROM debian:bookworm-slim
+# golangci-lint needs a writable Go cache/path — make sure these are set and owned by whoever
+# runs the container, instead of relying on a possibly-missing/unwritable default $HOME.
+ENV GOPATH=/tmp/go \
+    GOCACHE=/tmp/go-cache
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git \
         python3-pip nodejs npm \
@@ -45,6 +49,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL -o /usr/local/bin/ktlint https://github.com/pinterest/ktlint/releases/latest/download/ktlint \
     && chmod +x /usr/local/bin/ktlint \
     && rm -rf /var/lib/apt/lists/*
+# Sanity-check that golangci-lint actually installed and runs — it's gone missing/broken at
+# runtime before with no build-time signal, so fail the build loudly here instead if it's bad.
+RUN golangci-lint --version
 # Small default configs for linters that refuse to run at all without one (ESLint, stylelint,
 # checkstyle). Used only as a fallback — see the comment on each entry in src/linters.rs.
 COPY configs /opt/lint-configs
