@@ -32,9 +32,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && pip install --break-system-packages ruff \
     && npm install -g eslint stylelint stylelint-config-standard \
     && gem install rubocop --no-document \
-    # golangci-lint: official install script, pinned to its documented install location.
+    # golangci-lint: official install script. Pinned to a specific version (not "latest") —
+    # letting it auto-detect the latest release hit a known flaky checksum-verification race
+    # in the install script when the release's checksum file lags its binary on GitHub's CDN.
     && curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
-        | sh -s -- -b /usr/local/bin \
+        | sh -s -- -b /usr/local/bin v1.61.0 \
     # PHP_CodeSniffer: ships as standalone .phar files, no package manager needed.
     && curl -fsSL -o /usr/local/bin/phpcs https://github.com/PHPCSStandards/PHP_CodeSniffer/releases/latest/download/phpcs.phar \
     && curl -fsSL -o /usr/local/bin/phpcbf https://github.com/PHPCSStandards/PHP_CodeSniffer/releases/latest/download/phpcbf.phar \
