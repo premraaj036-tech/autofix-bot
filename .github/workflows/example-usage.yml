@@ -1,6 +1,13 @@
 # Example of how another repo would use this bot. Copy this file into that repo's own
-# .github/workflows/ folder (adjusting the `uses:` line to point at this repo, e.g.
-# premraaj036-tech/autofix-bot@main), and it will comment on (and push fixes to) every pull request.
+# .github/workflows/ folder, change the trigger below back to `pull_request:` (adjusting the
+# `uses:` line to point at this repo, e.g. premraaj036-tech/autofix-bot@main), and it will comment
+# on (and push fixes to) every pull request.
+#
+# The trigger here is deliberately `workflow_dispatch` (manual only), NOT `pull_request` — this
+# file lives in the bot's own repo purely as a copy-paste reference for other repos. If it reacted
+# to `pull_request` here too, it would run a second, redundant copy of the bot (using whatever's
+# published at @main, not this PR's own code) on every PR in this repo, which is confusing noise,
+# not a real check of anything. Don't change this back to `pull_request` in this repo.
 #
 # Two things to set up in the CONSUMING repo (not needed in this repo itself):
 #   1. Settings → Actions → General → Workflow permissions → "Read and write permissions",
@@ -12,8 +19,7 @@
 #      of pushed, so a bad auto-fix can never break your build.
 name: autofix-bot
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch: {}
 
 jobs:
   scan-and-fix:

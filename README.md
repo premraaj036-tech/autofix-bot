@@ -1,9 +1,35 @@
 # autofix-bot
 
+[![Marketplace](https://img.shields.io/badge/Marketplace-Autofix%20Bot-blue?logo=github)](https://github.com/marketplace/actions/autofix-bot-premraaj036)
+[![Test autofix-bot](https://github.com/premraaj036-tech/autofix-bot/actions/workflows/test-on-pr.yml/badge.svg)](https://github.com/premraaj036-tech/autofix-bot/actions/workflows/test-on-pr.yml)
+
 A GitHub Action, written in Rust, that scans a pull request's changed files, runs the right
 linter for whatever language each file is written in, auto-fixes what it safely can, asks Claude to
 fix what the linter couldn't, and pushes the result straight back onto the PR's branch (plus a
 summary comment explaining what happened to each file).
+
+## Supported languages
+
+| Language | Linter | Auto-fix | Verified on a real PR |
+|---|---|---|---|
+| Rust | clippy | ✅ | ✅ |
+| Python | ruff | ✅ | ✅ |
+| JavaScript | ESLint | ✅ | ✅ |
+| TypeScript | ESLint | ✅ | shares ESLint with JavaScript, not separately tested |
+| Go | golangci-lint | ✅ | ✅ |
+| Java | Checkstyle | — (report only) | ✅ |
+| C | clang-tidy | ✅ | ✅ |
+| C++ | clang-tidy | ✅ | shares clang-tidy with C, not separately tested |
+| Ruby | RuboCop | ✅ | ✅ |
+| PHP | PHP_CodeSniffer | ✅ | ✅ |
+| Shell | ShellCheck | — (report only) | not yet tested |
+| CSS/SCSS | stylelint | ✅ | ✅ |
+| Kotlin | ktlint | ✅ | ✅ |
+| C# | — | — | registered, not installed (see known limitations) |
+| Swift | — | — | registered, not installed (see known limitations) |
+
+Whatever a linter can't auto-fix itself gets sent to Claude for a deeper fix, if an
+`ANTHROPIC_API_KEY` is configured — otherwise it's flagged "needs manual review".
 
 ## Why "any language" is realistic
 
@@ -63,9 +89,10 @@ usually just one more entry in that list, not new analysis code.
 
 - [x] **Phase 1** — skeleton: Action boots, reads the PR, can talk to the GitHub API.
 - [x] **Phase 2** — linter integration: detect language, run its linter, apply its own auto-fix, report back.
-- [x] **Phase 3** — many languages: the registry lists ~15. Python, JavaScript, and Rust are verified end-to-end on a real PR; Go, Java, C, Ruby, PHP, CSS, and Kotlin now have their linters installed too (not yet each proven on a real PR); TypeScript and C++ share an installed linter with a sibling language (ESLint, clang-tidy) so likely work but aren't separately confirmed; C# and Swift are registered but intentionally not installed (see known limitations below).
+- [x] **Phase 3** — many languages: the registry lists ~15. Rust, Python, JavaScript, Go, Java, C, Ruby, PHP, CSS, and Kotlin are all verified end-to-end on real pull requests (including a dedicated multi-language test PR with realistic, multi-issue sample files per language). TypeScript and C++ share an installed linter with a sibling language (ESLint, clang-tidy) so they likely work but aren't separately confirmed; C# and Swift are registered but intentionally not installed (see known limitations below).
 - [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
-- [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it. Remaining: publish to the GitHub Marketplace.
+- [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it.
+- [x] **Published** on the [GitHub Marketplace](https://github.com/marketplace/actions/autofix-bot-premraaj036) as "Autofix Bot — premraaj036", and verified working out-of-the-box in a brand-new, separate demo repo with zero special setup beyond the standard workflow file.
 
 ## Local development
 
