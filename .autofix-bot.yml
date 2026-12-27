@@ -1,0 +1,8 @@
+# Test config to verify: language disabling, path ignoring, and dry-run mode.
+languages:
+  disable: [Ruby]
+
+ignore:
+  - "ignored-stuff/**"
+
+dry_run: true
