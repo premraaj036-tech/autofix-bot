@@ -64,12 +64,14 @@ max_claude_files: 10
 
 ## Where results show up
 
-Every run posts its findings in **two** places on the PR:
-- A **comment**, with the full list of files, their language, and what happened to each.
-- A **Check Run**, shown in the PR's **Checks** tab (next to any other CI checks), with the same
-  results in a table. This needs the workflow's token to have `checks: write` permission (already
-  set in [`example-usage.yml`](.github/workflows/example-usage.yml)) — if that permission is
-  missing, the Check Run is silently skipped and the comment still has the full story.
+Every run posts its findings as a **comment** on the PR, with the full list of files, their
+language, and what happened to each.
+
+> A GitHub Check Run (the richer "Checks tab" UI some bots use) was tried here too, but GitHub's
+> REST API refuses to create one with the plain `GITHUB_TOKEN` an Action gets — creating a *new*
+> check run needs a request made as a real GitHub App, not just a token with `checks: write`. A
+> hosted GitHub App version of this bot (see the project's longer-term plans) would get that UI;
+> the plain Action sticks to the comment, which already carries the full result.
 
 ## Why "any language" is realistic
 
@@ -101,9 +103,8 @@ usually just one more entry in that list, not new analysis code.
    nothing from a dry run ever gets committed or pushed.
 8. If any file is still changed (and this isn't a dry run), commits all of them as `autofix-bot`
    and pushes straight onto the PR's branch.
-9. Posts the results on the PR, both as a **comment** (clean / auto-fixed / fixed by Claude / needs
-   manual review / reverted because tests failed, per file) and as a **Check Run** in the PR's
-   Checks tab.
+9. Posts the results as a **comment** on the PR (clean / auto-fixed / fixed by Claude / needs
+   manual review / reverted because tests failed, per file).
 
 ## Setting it up in a repo (not needed in *this* repo)
 
@@ -117,8 +118,7 @@ usually just one more entry in that list, not new analysis code.
    fixes are pushed without being verified against the project's tests first.
 4. Copy [`.github/workflows/example-usage.yml`](.github/workflows/example-usage.yml) into that
    repo's own `.github/workflows/` folder, and change its trigger back to `pull_request:` (it's
-   `workflow_dispatch:` here only so this sample doesn't also run on *this* repo's own PRs). It
-   already requests `checks: write`, needed for the Check Run described below.
+   `workflow_dispatch:` here only so this sample doesn't also run on *this* repo's own PRs).
 5. *(Optional)* Add a `.autofix-bot.yml` to turn languages on/off, ignore paths, try dry-run mode,
    or cap Claude usage — see "Configuring a repo" above.
 
@@ -144,9 +144,8 @@ usually just one more entry in that list, not new analysis code.
 - [x] **Phase 4** — deep fixes: issues no linter can auto-fix are sent to Claude, and every fix (linter's or Claude's) gets committed and pushed back to the PR branch.
 - [x] **Phase 5** — safety net: if a `test-command` is configured, it's run after fixes and before pushing; a failing test reverts every fix from that run instead of pushing it.
 - [x] **Published** on the [GitHub Marketplace](https://github.com/marketplace/actions/autofix-bot-premraaj036) as "Autofix Bot — premraaj036", and verified working out-of-the-box in a brand-new, separate demo repo with zero special setup beyond the standard workflow file.
-- [x] **Phase 6** — per-repo configuration and richer reporting: a `.autofix-bot.yml` file can turn
-  languages on/off, ignore paths, enable dry-run mode, and cap Claude usage per run; results are now
-  also posted as a GitHub Check Run (not just a comment).
+- [x] **Phase 6** — per-repo configuration: a `.autofix-bot.yml` file can turn languages on/off,
+  ignore paths, enable dry-run mode, and cap Claude usage per run.
 
 ## Local development
 

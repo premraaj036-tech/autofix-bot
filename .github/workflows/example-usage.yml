@@ -17,6 +17,9 @@
 #   3. (Optional, recommended) Set `test-command:` below to however this repo runs its own tests
 #      (e.g. "npm test", "pytest", "cargo test"). Any fix that makes it fail gets reverted instead
 #      of pushed, so a bad auto-fix can never break your build.
+#   4. (Optional) Add a `.autofix-bot.yml` at the repo root to turn languages on/off, ignore paths,
+#      enable dry-run mode, or cap how many files get sent to Claude per run — see this repo's own
+#      README for the format.
 name: autofix-bot
 on:
   workflow_dispatch: {}
